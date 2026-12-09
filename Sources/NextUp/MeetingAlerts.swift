@@ -65,14 +65,14 @@ final class MeetingAlerts {
         Self.knock?.play()  // returns false while still playing: panels opening together knock once (R35)
     }
 
-    /// Top right of the menu bar's screen, 8 pt in from the top and right of its visible frame, 8 pt apart (R32).
+    /// The cards' top right on the menu bar's screen, 8 pt in from the top and right of its visible frame, 8 pt apart;
+    /// each window reaches `MeetingPanel.margin` above and left of its card (R31, R32).
     private func stackPanels() {
         guard let visible = NSScreen.screens.first?.visibleFrame else { return }
         var top = visible.maxY - 8
         for panel in panels {
-            panel.setFrameTopLeftPoint(NSPoint(x: visible.maxX - 8 - panel.frame.width, y: top))
-            panel.syncCloseButton()
-            top -= panel.frame.height + 8
+            panel.setFrameTopLeftPoint(NSPoint(x: visible.maxX - 8 - panel.frame.width, y: top + MeetingPanel.margin))
+            top -= MeetingPanel.card.height + 8
         }
     }
 

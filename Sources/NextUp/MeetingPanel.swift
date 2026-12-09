@@ -9,13 +9,16 @@ final class MeetingPanel: NSPanel {
     /// Called once when the panel closes, so the ones below move up (R32).
     private let onClose: (MeetingPanel) -> Void
     private let status = NSTextField(labelWithString: "")
-    /// The close button, shown while the pointer is over the panel (R31, R34).
-    private let closeButton = NSButton()
+    /// The close button, always shown (R31, R34).
+    private let closeButton = CloseButton()
+    /// The card's size, and the transparent margin above and left of it that holds the close button (R31).
+    static let card = NSSize(width: 460, height: 72)
+    static let margin: CGFloat = 16
 
     init(_ alert: Alert, now: Date, onClose: @escaping (MeetingPanel) -> Void) {
         self.alert = alert
         self.onClose = onClose
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 460, height: 72),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: Self.card.width + Self.margin, height: Self.card.height + Self.margin),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         // R32: above other windows, on every Space and over full-screen apps, never taking focus.
         level = .statusBar
@@ -28,8 +31,6 @@ final class MeetingPanel: NSPanel {
         isOpaque = false
         hasShadow = true
         contentView = layout()
-        contentView?.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                                    owner: self))
         update(now: now)
     }
 
@@ -42,15 +43,6 @@ final class MeetingPanel: NSPanel {
         status.attributedStringValue = line
     }
 
-    override func mouseEntered(with event: NSEvent) { closeButton.isHidden = false }
-    override func mouseExited(with event: NSEvent) { closeButton.isHidden = true }
-
-    /// Shows the close button if the pointer is over the panel: a panel that opens or moves under a still pointer
-    /// gets no entered or exited event.
-    func syncCloseButton() {
-        closeButton.isHidden = !frame.contains(NSEvent.mouseLocation)
-    }
-
     @objc func dismiss() {
         guard isVisible else { return }
         orderOut(nil)
@@ -60,6 +52,7 @@ final class MeetingPanel: NSPanel {
     // MARK: Layout (R31)
 
     private func layout() -> NSView {
+        let container = NSView()
         let view = NSView()
         view.wantsLayer = true
         view.layer?.backgroundColor = Self.rgb(0x2C).cgColor
@@ -102,19 +95,22 @@ final class MeetingPanel: NSPanel {
         join.setContentHuggingPriority(.required, for: .horizontal)
         group.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Dismiss")
-        closeButton.imageScaling = .scaleProportionallyUpOrDown
-        closeButton.isBordered = false
-        closeButton.contentTintColor = .secondaryLabelColor
         closeButton.target = self
         closeButton.action = #selector(dismiss)
-        closeButton.isHidden = true
 
-        for subview in [text, group, closeButton] {
+        for subview in [text, group] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
+        for subview in [view, closeButton] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(subview)
+        }
         NSLayoutConstraint.activate([
+            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            view.widthAnchor.constraint(equalToConstant: Self.card.width),
+            view.heightAnchor.constraint(equalToConstant: Self.card.height),
             text.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             text.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             text.trailingAnchor.constraint(lessThanOrEqualTo: group.leadingAnchor, constant: -12),
@@ -125,12 +121,12 @@ final class MeetingPanel: NSPanel {
             divider.heightAnchor.constraint(equalTo: group.heightAnchor),
             chevron.widthAnchor.constraint(equalToConstant: 28),
             chevron.heightAnchor.constraint(equalToConstant: 28),
-            closeButton.topAnchor.constraint(equalTo: view.topAnchor, constant: 4),
-            closeButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
-            closeButton.widthAnchor.constraint(equalToConstant: 14),
-            closeButton.heightAnchor.constraint(equalToConstant: 14),
+            closeButton.centerXAnchor.constraint(equalTo: view.leadingAnchor),
+            closeButton.centerYAnchor.constraint(equalTo: view.topAnchor),
+            closeButton.size,
+            closeButton.heightAnchor.constraint(equalTo: closeButton.widthAnchor),
         ])
-        return view
+        return container
     }
 
     private static func rgb(_ gray: Int) -> NSColor {
@@ -154,5 +150,73 @@ final class MeetingPanel: NSPanel {
     @objc private func copyLink() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(alert.url.absoluteString, forType: .string)
+    }
+}
+
+
+/// The round close button of R31: an 18 pt circle that grows to 24 pt about its centre while the pointer is over it.
+/// Drawn by hand, so it stays a circle at every size; the frame is 6 pt larger than the circle, room for its shadow.
+private final class CloseButton: NSButton {
+    static let rest: CGFloat = 18
+    static let grown: CGFloat = 24
+    static let shadowRoom: CGFloat = 6
+    lazy var size = widthAnchor.constraint(equalToConstant: Self.rest + Self.shadowRoom)
+    private static let xmark = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Dismiss")?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .bold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [gray(0x2C)])))
+
+    init() {
+        super.init(frame: .zero)
+        title = ""
+        isBordered = false
+        setAccessibilityLabel("Dismiss")
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: Self.shadowRoom / 2 + 0.5, dy: Self.shadowRoom / 2 + 0.5))
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.4)
+        shadow.shadowBlurRadius = 3
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.set()
+        Self.gray(0xC8).setFill()
+        circle.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        Self.gray(0x3B).setStroke()
+        circle.lineWidth = 1
+        circle.stroke()
+        // The ✕ scales with the circle: 40% of its diameter.
+        if let xmark = Self.xmark {
+            let side = (bounds.width - Self.shadowRoom) * 0.4
+            let s = xmark.size, scale = side / max(s.width, s.height)
+            let w = s.width * scale, h = s.height * scale
+            xmark.draw(in: NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h))
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        needsDisplay = true
+        window?.invalidateShadow()
+    }
+
+    override func mouseEntered(with event: NSEvent) { setGrown(true) }
+    override func mouseExited(with event: NSEvent) { setGrown(false) }
+
+    private func setGrown(_ grown: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            context.allowsImplicitAnimation = true
+            size.animator().constant = (grown ? Self.grown : Self.rest) + Self.shadowRoom
+            superview?.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private static func gray(_ value: Int) -> NSColor {
+        NSColor(srgbRed: CGFloat(value) / 255, green: CGFloat(value) / 255, blue: CGFloat(value) / 255, alpha: 1)
     }
 }
